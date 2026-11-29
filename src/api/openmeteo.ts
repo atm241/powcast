@@ -27,9 +27,11 @@ export interface ResortForecast { summit: Forecast; base: Forecast }
 
 const VARS = ['snowfall', 'precipitation', 'temperature_2m', 'freezing_level_height', 'wind_speed_10m', 'wind_gusts_10m']
 const FT = 3.28084
+// Bump when the cached shape or units change, so old cached forecasts are ignored.
+const V = 2
 
 export async function getForecast(r: Resort, force = false) {
-  return cached<ResortForecast>(`c:om:${r.id}`, force ? 0 : 30 * 60e3, async () => {
+  return cached<ResortForecast>(`c:om${V}:${r.id}`, force ? 0 : 30 * 60e3, async () => {
     const elevM = [r.summitFt, r.baseFt].map(f => Math.round(f / FT))
     const q = new URLSearchParams({
       latitude: `${r.lat},${r.lat}`,
@@ -56,12 +58,14 @@ function parse(loc: any, elevFt: number): Forecast {
   for (const { id } of MODELS) {
     const snow = h[`snowfall_${id}`]
     if (!snow || snow.every((v: number | null) => v == null)) continue
+    // Length units follow precipitation_unit: freezing level comes back in ft when we ask for inches.
+    const fz = loc.hourly_units?.[`freezing_level_height_${id}`] === 'm' ? FT : 1
     models[id] = {
       time: h.time,
       snow,
       precip: h[`precipitation_${id}`],
       tempC: h[`temperature_2m_${id}`],
-      freezeFt: (h[`freezing_level_height_${id}`] ?? h.time.map(() => null)).map((v: number | null) => v == null ? null : v * FT),
+      freezeFt: (h[`freezing_level_height_${id}`] ?? h.time.map(() => null)).map((v: number | null) => v == null ? null : v * fz),
       wind: h[`wind_speed_10m_${id}`],
       gust: h[`wind_gusts_10m_${id}`],
     }

@@ -10,3 +10,13 @@ export const toggleFav = (id: string) => setFavs(isFav(id) ? getFavs().filter(f 
 
 export const getMethod = (): Method => (localStorage.getItem(METHOD) as Method) ?? 'slr'
 export const setMethod = (m: Method) => localStorage.setItem(METHOD, m)
+
+export type Rank = 'n3' | 'n5' | 'n10' | 'p3'
+export const RANKS: { id: Rank; label: string; long: string }[] = [
+  { id: 'p3', label: 'Past 3d', long: 'past 3 days' },
+  { id: 'n3', label: 'Next 3d', long: 'next 3 days' },
+  { id: 'n5', label: 'Next 5d', long: 'next 5 days' },
+  { id: 'n10', label: 'Next 10d', long: 'next 10 days' },
+]
+export const getRank = (): Rank => (localStorage.getItem('rank') as Rank) ?? 'n5'
+export const setRank = (r: Rank) => localStorage.setItem('rank', r)

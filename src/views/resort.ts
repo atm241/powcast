@@ -1,9 +1,9 @@
 import { byId } from '../resorts'
 import { getForecast, MODELS } from '../api/openmeteo'
-import { getObs } from '../api/snotel'
+import { getObs, getSeason } from '../api/snotel'
 import { dailyTotals, windowTotal, fmtIn, type Method } from '../lib/snow'
 import { getMethod, setMethod, isFav, toggleFav } from '../lib/store'
-import { columns, spark, esc } from '../lib/charts'
+import { columns, esc } from '../lib/charts'
 import { weekday, dateLabel, toF, ft, ago } from '../lib/format'
 
 let elev: 'summit' | 'base' = 'summit'
@@ -23,9 +23,10 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
   app.querySelector('#fav')!.addEventListener('click', () => { toggleFav(r.id); resortView(app, id) })
   app.querySelectorAll<HTMLButtonElement>('[data-elev]').forEach(b => b.addEventListener('click', () => { elev = b.dataset.elev as any; resortView(app, id) }))
 
-  const [fc, obs] = await Promise.all([
+  const [fc, obs, season] = await Promise.all([
     getForecast(r, force).catch(e => e as Error),
     r.snotel ? getObs([r.snotel], force).catch(() => null) : Promise.resolve(null),
+    r.snotel ? getSeason(r.snotel, force).then(x => x.value).catch(() => null) : Promise.resolve(null),
   ])
   const body = app.querySelector('#body')!
   if (fc instanceof Error) { body.innerHTML = `<p class="err">Forecast failed: ${esc(fc.message)}</p>`; return }
@@ -68,10 +69,10 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
     <section class="panel">
       <h3>Weather <span class="muted">· across all models</span></h3>
       <div class="scroll"><table>
-        <thead><tr><th>Day</th><th>Low/High</th><th>Max gust</th><th>Freezing level</th></tr></thead>
-        <tbody>${days.slice(0, 10).map(d => `<tr><td>${dateLabel(d.key)}</td><td>${toF(d.lowTempC)} / ${toF(d.highTempC)}</td><td>${d.maxGust != null ? Math.round(d.maxGust) + ' mph' : '–'}</td><td>${ft(d.freezeMinFt)}–${ft(d.freezeMaxFt)}</td></tr>`).join('')}</tbody>
+        <thead><tr><th>Day</th><th>Low/High</th><th>Max gust</th><th>Snow level*</th></tr></thead>
+        <tbody>${days.slice(0, 10).map(d => `<tr><td>${dateLabel(d.key)}</td><td>${toF(d.lowTempC)} / ${toF(d.highTempC)}</td><td>${d.maxGust != null ? Math.round(d.maxGust) + ' mph' : '–'}</td><td>${snowLevel(d.freezeMinFt, d.freezeMaxFt, f.elevFt)}</td></tr>`).join('')}</tbody>
       </table></div>
-      <p class="foot">A freezing level above ${f.elevFt.toLocaleString()}′ means rain is possible at this elevation.</p>
+      <p class="foot">*Snow level ≈ freezing level − 1,000′, the rough elevation where rain turns to snow. 🌧 means it reaches above ${f.elevFt.toLocaleString()}′, so rain or wet snow is possible here.</p>
     </section>
 
     ${r.snotel ? `<section class="panel">
@@ -79,13 +80,17 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
       ${o ? `
         <div class="obs">
           <div><b>${o.new24 != null ? '+' + fmtIn(o.new24) : '–'}″</b><span>24 h</span></div>
+          <div><b>${o.new48 != null ? '+' + fmtIn(o.new48) : '–'}″</b><span>48 h</span></div>
           <div><b>${o.new72 != null ? '+' + fmtIn(o.new72) : '–'}″</b><span>72 h</span></div>
           <div><b>${o.depthNow ?? '–'}″</b><span>depth</span></div>
-          <div><b>${o.swe24 != null ? '+' + o.swe24.toFixed(1) : '–'}″</b><span>SWE 24 h</span></div>
         </div>
-        <h4>Snow depth, last 7 days</h4>
-        ${spark(o.daily.map(d => ({ label: weekday(d.date), value: d.depth, tip: `${dateLabel(d.date)}: ${d.depth ?? '–'}″ max depth` })))}
-        <p class="foot">Last reading ${esc(o.lastReading ?? '–')} (station time). New snow is estimated from the rise in depth; SWE is the water in the snowpack.
+        ${season ? `<p class="season">Season so far: <b>≈${season.snowfall ?? '–'}″</b> snowfall${season.pct != null ? ` · snowpack <b>${season.pct}%</b> of normal` : ''}</p>` : ''}
+        <h4>New snow by day, last 7 days</h4>
+        ${columns(o.daily.map(d => ({
+          label: weekday(d.date), value: d.newSnow, obs: true,
+          tip: `${dateLabel(d.date)}\nNew snow: ${d.newSnow != null ? fmtIn(d.newSnow) + '″' : '–'}\nDepth: ${d.depth ?? '–'}″`,
+        })), { height: 110, grid: false })}
+        <p class="foot">Last reading ${esc(o.lastReading ?? '–')} (station time). New snow is estimated from the rise in depth, and settling makes it read a little low.${season?.swe != null ? ` Snow water equivalent (SWE) is ${season.swe}″${season.sweMedian != null ? `, against a median of ${season.sweMedian}″ for this date` : ' (this station is too new to have a 30-year normal)'}.` : ''}
           <a href="https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=${r.snotel.triplet.split(':')[0]}" target="_blank" rel="noopener">Station page ↗</a></p>`
       : '<p class="err">SNOTEL data unavailable right now.</p>'}
     </section>` : ''}
@@ -98,4 +103,10 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
 
   body.querySelectorAll<HTMLButtonElement>('[data-method]').forEach(b => b.addEventListener('click', () => { setMethod(b.dataset.method as Method); resortView(app, id) }))
   body.querySelector('#reload')!.addEventListener('click', () => resortView(app, id, true))
+}
+
+function snowLevel(minFt: number | null, maxFt: number | null, elevFt: number) {
+  if (minFt == null || maxFt == null) return '–'
+  const lo = Math.max(0, minFt - 1000), hi = Math.max(0, maxFt - 1000)
+  return `${hi > elevFt ? '🌧 ' : ''}${ft(lo)}–${ft(hi)}`
 }

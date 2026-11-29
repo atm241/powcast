@@ -1,58 +1,48 @@
 // Small hand-rolled SVG charts. Every mark carries data-tip for the tap/hover tooltip.
 export const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 
-export interface Col { label: string; value: number | null; lo?: number | null; hi?: number | null; tip: string }
+export interface Col {
+  label: string; value: number | null; lo?: number | null; hi?: number | null
+  tip?: string
+  obs?: boolean          // observed (past) column: neutral fill
+}
+interface ColOpts { height?: number; values?: boolean; grid?: boolean; tips?: boolean }
 
-/** Column chart: 4px rounded data-end, square at baseline, optional min–max whisker. */
-export function columns(cols: Col[], { height = 150, labels = true, mini = false } = {}) {
-  const W = 360, H = height, padT = labels ? 18 : 4, padB = mini ? 4 : 20
-  const top = Math.max(mini ? 4 : 6, ...cols.map(c => Math.max(c.value ?? 0, c.hi ?? 0)))
+/**
+ * Column chart: 4px rounded data-end, square at baseline, optional min–max whisker.
+ * A dashed "now" divider separates observed columns from forecast columns.
+ */
+export function columns(cols: Col[], { height = 150, values = true, grid = true, tips = true }: ColOpts = {}) {
+  const W = 360, H = height, padT = values ? 18 : 4, padB = 20
+  const top = Math.max(grid ? 6 : 4, ...cols.map(c => Math.max(c.value ?? 0, c.hi ?? 0)))
   const yMax = niceCeil(top)
-  const band = W / cols.length, bw = Math.min(mini ? 14 : 24, band * 0.62)
+  const band = W / cols.length, bw = Math.min(grid ? 24 : 18, band * 0.62)
   const y = (v: number) => H - padB - (v / yMax) * (H - padT - padB)
   const out: string[] = []
 
-  if (!mini) {
+  if (grid) {
     for (const t of [yMax / 2, yMax]) {
       out.push(`<line class="grid" x1="0" x2="${W}" y1="${y(t)}" y2="${y(t)}"/>`,
         `<text class="axis" x="${W}" y="${y(t) - 3}" text-anchor="end">${fmt(t)}″</text>`)
     }
   }
   out.push(`<line class="base" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>`)
+  const firstFc = cols.findIndex(c => !c.obs)
+  if (firstFc > 0) out.push(`<line class="now" x1="${band * firstFc}" x2="${band * firstFc}" y1="2" y2="${H - padB + 4}"/>`)
 
   cols.forEach((c, i) => {
     const cx = band * i + band / 2, v = c.value ?? 0
-    if (c.lo != null && c.hi != null && c.hi - c.lo >= 1 && !mini) {
-      out.push(`<line class="whisker" x1="${cx}" x2="${cx}" y1="${y(c.lo)}" y2="${y(c.hi)}"/>`)
+    const whisker = grid && c.lo != null && c.hi != null && c.hi - c.lo >= 1
+    if (whisker) out.push(`<line class="whisker" x1="${cx}" x2="${cx}" y1="${y(c.lo!)}" y2="${y(c.hi!)}"/>`)
+    if (v >= 0.5) out.push(`<path class="bar${c.obs ? ' obs' : ''}" d="${barPath(cx - bw / 2, y(v), bw, y(0) - y(v))}"/>`)
+    if (values && v >= 0.5) {
+      out.push(`<text class="val" x="${cx}" y="${(whisker ? Math.min(y(v), y(c.hi!)) : y(v)) - 4}" text-anchor="middle">${fmt(v)}</text>`)
     }
-    if (v >= 0.5) out.push(`<path class="bar" d="${barPath(cx - bw / 2, y(v), bw, y(0) - y(v))}"/>`)
-    if (labels && v >= 0.5) {
-      out.push(`<text class="val" x="${cx}" y="${Math.min(y(v), c.hi != null && !mini ? y(c.hi) : y(v)) - 4}" text-anchor="middle">${fmt(v)}</text>`)
-    }
-    if (!mini) out.push(`<text class="axis" x="${cx}" y="${H - 5}" text-anchor="middle">${esc(c.label)}</text>`)
-    // Hit target is the whole column band, bigger than the mark. Mini charts sit inside links: no tips.
-    if (!mini) out.push(`<rect class="hit" x="${band * i}" y="0" width="${band}" height="${H}" data-tip="${esc(c.tip)}"/>`)
+    out.push(`<text class="axis${c.obs ? ' past' : ''}" x="${cx}" y="${H - 5}" text-anchor="middle">${esc(c.label)}</text>`)
+    // Hit target is the whole column band, bigger than the mark. Charts inside links skip tips.
+    if (tips && c.tip) out.push(`<rect class="hit" x="${band * i}" y="0" width="${band}" height="${H}" data-tip="${esc(c.tip)}"/>`)
   })
-  return `<svg class="chart${mini ? ' mini' : ''}" viewBox="0 0 ${W} ${H}" role="img">${out.join('')}</svg>`
-}
-
-/** Single-series line with an end dot, for SNOTEL depth history. */
-export function spark(pts: { label: string; value: number | null; tip: string }[], height = 90) {
-  const W = 360, H = height, pad = 14
-  const vals = pts.map(p => p.value).filter((v): v is number => v != null)
-  if (vals.length < 2) return ''
-  const lo = Math.max(0, Math.min(...vals) - 2), hi = Math.max(...vals) + 2
-  const x = (i: number) => pad + (i / (pts.length - 1)) * (W - pad * 2)
-  const y = (v: number) => H - 18 - ((v - lo) / (hi - lo)) * (H - 36)
-  const d = pts.map((p, i) => p.value == null ? '' : `${i && pts[i - 1].value != null ? 'L' : 'M'}${x(i)},${y(p.value)}`).join('')
-  const last = pts.length - 1, lv = pts[last].value
-  const band = (W - pad * 2) / (pts.length - 1)
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">
-    <path class="line" d="${d}"/>
-    ${lv != null ? `<circle class="dot" cx="${x(last)}" cy="${y(lv)}" r="4"/><text class="val" x="${x(last) - 8}" y="${y(lv) - 8}" text-anchor="end">${lv}″</text>` : ''}
-    ${pts.map((p, i) => `<text class="axis" x="${x(i)}" y="${H - 3}" text-anchor="middle">${esc(p.label)}</text>
-      <rect class="hit" x="${x(i) - band / 2}" y="0" width="${band}" height="${H}" data-tip="${esc(p.tip)}"/>`).join('')}
-  </svg>`
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${out.join('')}</svg>`
 }
 
 function barPath(x: number, y: number, w: number, h: number) {

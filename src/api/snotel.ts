@@ -5,11 +5,19 @@ export interface Obs {
   triplet: string
   depthNow: number | null      // in
   new24: number | null         // in, from depth rise
+  new48: number | null
   new72: number | null
   swe24: number | null         // in of water gained
   swe72: number | null
   lastReading: string | null   // station-local time
-  daily: { date: string; depth: number | null }[]  // last 7 days, daily max depth
+  daily: { date: string; depth: number | null; newSnow: number | null }[]  // last 7 station-local days
+}
+
+export interface Season {
+  snowfall: number | null      // in, sum of daily depth rises since Oct 1 (underestimates: settling)
+  swe: number | null
+  sweMedian: number | null     // 1991–2020 median for today's date
+  pct: number | null           // swe / median
 }
 
 type Pt = { date: string; value: number | null }
@@ -62,18 +70,55 @@ function gain(series: { t: number; v: number }[], hours: number) {
 function summarize(triplet: string, depthRaw: Pt[], sweRaw: Pt[]): Obs {
   const depth = smooth(depthRaw), swe = smooth(sweRaw)
   const last = depth[depth.length - 1] ?? null
-  const byDay = new Map<string, number>()
+  // Group by station-local day; each day's new snow is the largest rise from the previous day's last reading.
+  const byDay = new Map<string, typeof depth>()
   for (const p of depth) {
     const day = p.date.slice(0, 10)
-    byDay.set(day, Math.max(byDay.get(day) ?? 0, p.v))
+    byDay.set(day, [...(byDay.get(day) ?? []), p])
   }
-  const daily = [...byDay.entries()].slice(-7).map(([date, depth]) => ({ date, depth }))
+  const keys = [...byDay.keys()]
+  const daily = keys.map((date, i) => {
+    const pts = byDay.get(date)!, prev = i ? byDay.get(keys[i - 1])! : []
+    const series = prev.length ? [prev[prev.length - 1], ...pts] : pts
+    let low = series[0].v, best = 0
+    for (const p of series) { low = Math.min(low, p.v); best = Math.max(best, p.v - low) }
+    return { date, depth: Math.max(...pts.map(p => p.v)), newSnow: i || prev.length ? Math.round(best * 10) / 10 : null }
+  }).slice(-7)
   return {
     triplet,
     depthNow: last ? Math.round(last.v) : null,
-    new24: gain(depth, 24), new72: gain(depth, 72),
+    new24: gain(depth, 24), new48: gain(depth, 48), new72: gain(depth, 72),
     swe24: gain(swe, 24), swe72: gain(swe, 72),
     lastReading: last?.date ?? null,
     daily,
   }
+}
+
+/** Season-to-date stats from daily data, with the SWE median for "% of normal". */
+export async function getSeason(st: Snotel, force = false) {
+  return cached<Season>(`c:ss:${st.triplet}`, force ? 0 : 3 * 3600e3, async () => {
+    const now = new Date()
+    const year = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1
+    const q = new URLSearchParams({
+      stationTriplets: st.triplet, elements: 'SNWD,WTEQ', duration: 'DAILY', centralTendencyType: 'MEDIAN',
+      beginDate: `${year}-10-01`, endDate: new Date(Date.now() + 86400e3).toISOString().slice(0, 10),
+    })
+    const res = await fetch(`${API}?${q}`)
+    if (!res.ok) throw new Error(`SNOTEL ${res.status}`)
+    const [stn] = await res.json()
+    const el = (code: string): (Pt & { median?: number })[] =>
+      (stn?.data.find((e: any) => e.stationElement.elementCode === code)?.values ?? []).filter((p: Pt) => p.value != null)
+    const sd = el('SNWD'), we = el('WTEQ')
+    let snowfall = 0
+    for (let i = 1; i < sd.length; i++) snowfall += Math.max(0, sd[i].value! - sd[i - 1].value!)
+    const last = we[we.length - 1]
+    const withMedian = [...we].reverse().find(p => p.median != null)  // today's partial day may lack one
+    const swe = last?.value ?? null
+    const sweMedian = withMedian?.median ?? null
+    const pctBase = withMedian?.value ?? null
+    return {
+      snowfall: sd.length > 1 ? Math.round(snowfall) : null, swe, sweMedian,
+      pct: pctBase != null && sweMedian ? Math.round((pctBase / sweMedian) * 100) : null,
+    }
+  })
 }

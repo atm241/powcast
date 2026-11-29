@@ -13,6 +13,7 @@
   --m-gem_seamless: #00b894;
   --m-ncep_hrrr_conus: #f2a600;
   --critical: #dc3c3d;
+  --observed: #8a8a8a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -29,6 +30,7 @@
     --m-gfs_seamless: #e76624;
     --m-gem_seamless: #00a888;
     --m-ncep_hrrr_conus: #d28e05;
+    --observed: #6e6e6e;
   }
 }
 
@@ -56,6 +58,7 @@ a { color: var(--accent); text-decoration: none; }
 
 .card { display: block; background: var(--surface-1); color: inherit; border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 8px; margin-bottom: 10px; }
 .card.skeleton { opacity: .55; min-height: 120px; }
+.card .chart { margin-top: 10px; }
 .card h2 { font-size: 18px; margin: 0 0 2px; }
 .row { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .row > div:first-child { min-width: 0; }
@@ -65,7 +68,6 @@ a { color: var(--accent); text-decoration: none; }
 .hero small, .heroes small { font-size: .55em; font-weight: 600; }
 .hero .muted { font-size: 12px; }
 .chip { display: inline-block; margin-top: 6px; font-size: 12.5px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--text-secondary); }
-.minilabels { display: grid; grid-template-columns: repeat(10, 1fr); text-align: center; font-size: 11px; color: var(--text-secondary); margin-top: -2px; }
 
 .btn { display: block; text-align: center; padding: 12px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--line); font-weight: 600; margin-top: 6px; }
 .link { background: none; border: 0; color: var(--accent); font: inherit; padding: 0; cursor: pointer; }
@@ -74,6 +76,7 @@ a { color: var(--accent); text-decoration: none; }
 .seg button { flex: 1; border: 0; background: none; color: var(--text-primary); font: 600 14px/1 inherit; font-family: inherit; padding: 9px 6px; border-radius: 8px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--surface-1); box-shadow: 0 1px 2px rgb(0 0 0 / .15); }
 .seg.small { margin: 8px 0 0; }
+main > .seg.small { margin: 0 0 8px; }
 .seg.small button { font-size: 12.5px; padding: 7px 4px; }
 
 .heroes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
@@ -107,15 +110,16 @@ tbody tr:last-child td { border-bottom: 0; }
 
 /* charts */
 .chart { display: block; width: 100%; height: auto; overflow: visible; }
-.chart.mini { margin-top: 8px; }
 .chart .bar { fill: var(--series-1); }
+.chart .bar.obs { fill: var(--observed); }
+.chart .axis.past { font-style: italic; }
+.chart .now { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; opacity: .6; }
+.season { font-size: 14px; margin: 10px 2px 0; }
 .chart .whisker { stroke: var(--text-secondary); stroke-width: 2; stroke-linecap: round; opacity: .55; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
 .chart .base { stroke: var(--line); stroke-width: 1; }
 .chart .axis { fill: var(--text-secondary); font-size: 11px; }
 .chart .val { fill: var(--text-primary); font-size: 11.5px; font-weight: 600; }
-.chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart .dot { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 2; }
 .chart .hit { fill: transparent; cursor: pointer; }
 .chart .hit:hover { fill: rgb(127 127 127 / .08); }
 .tip { position: absolute; z-index: 10; background: var(--text-primary); color: var(--surface-1); font-size: 12.5px; line-height: 1.45; padding: 7px 10px; border-radius: 8px; pointer-events: none; white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
