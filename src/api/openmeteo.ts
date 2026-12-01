@@ -1,5 +1,5 @@
 import type { Resort } from '../resorts'
-import { cached } from '../lib/cache'
+import { cached, fetchWithTimeout } from '../lib/cache'
 
 export const MODELS = [
   { id: 'ecmwf_ifs025', label: 'ECMWF' },
@@ -44,7 +44,7 @@ export async function getForecast(r: Resort, force = false) {
       precipitation_unit: 'inch',
       wind_speed_unit: 'mph',
     })
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`)
+    const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?${q}`)
     if (!res.ok) throw new Error(`Open-Meteo ${res.status}`)
     const json = await res.json()
     const [summit, base] = (Array.isArray(json) ? json : [json]).map((loc: any, i: number) => parse(loc, [r.summitFt, r.baseFt][i]))

@@ -2,7 +2,7 @@ import { RESORTS, byId, type Resort } from '../resorts'
 import { getForecast } from '../api/openmeteo'
 import { getObs, type Obs } from '../api/snotel'
 import { dailyTotals, windowTotal, fmtIn, type Day } from '../lib/snow'
-import { getFavs, setFavs, getMethod, getRank, setRank, RANKS, type Rank } from '../lib/store'
+import { getFavs, setFavs, getMethod, getRank, setRank, RANKS, beginRender, type Rank } from '../lib/store'
 import { esc } from '../lib/charts'
 import { weekday, dateLabel, ago } from '../lib/format'
 
@@ -14,6 +14,7 @@ interface Row { r: Resort; days: Day[]; o?: Obs; totals: Record<Rank, number | n
 export async function dashboard(app: HTMLElement, force = false) {
   const favs = getFavs().map(byId).filter((r): r is Resort => !!r)
   const rank = getRank()
+  const current = beginRender()
   app.innerHTML = `
     <header class="top"><span></span><h1>Powcast</h1>
       <button class="icon" id="refresh" aria-label="Refresh">↻</button></header>
@@ -39,6 +40,7 @@ export async function dashboard(app: HTMLElement, force = false) {
     Promise.allSettled(favs.map(r => getForecast(r, force))),
     getObs(favs.flatMap(r => r.snotel ? [r.snotel] : []), force).catch(() => null),
   ])
+  if (!current()) return
 
   const rows: Row[] = favs.map((r, i) => {
     const f = forecasts[i]
@@ -107,6 +109,7 @@ function grid(rows: Row[], rank: Rank) {
 }
 
 export function editView(app: HTMLElement) {
+  beginRender()
   const favs = new Set(getFavs())
   const states = [...new Set(RESORTS.map(r => r.state))]
   app.innerHTML = `

@@ -2,7 +2,7 @@ import { byId, type Resort } from '../resorts'
 import { getForecast, MODELS } from '../api/openmeteo'
 import { getObs, getSeason } from '../api/snotel'
 import { dailyTotals, windowTotal, blocks, nextHours, fmtIn, type Method, type Block } from '../lib/snow'
-import { getMethod, setMethod, isFav, toggleFav } from '../lib/store'
+import { getMethod, setMethod, isFav, toggleFav, beginRender } from '../lib/store'
 import { columns, esc } from '../lib/charts'
 import { weekday, dateLabel, toF, ft, ago } from '../lib/format'
 
@@ -12,6 +12,7 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
   const r = byId(id)
   if (!r) { app.innerHTML = '<p class="sub">Unknown resort. <a href="#/">Back</a></p>'; return }
   const method = getMethod()
+  const current = beginRender()
   app.innerHTML = `
     <header class="top"><a class="icon" href="#/" aria-label="Back">‹</a><h1>${esc(r.name)}</h1>
       <button class="icon star" id="fav" aria-label="Favorite" aria-pressed="${isFav(r.id)}">${isFav(r.id) ? '★' : '☆'}</button></header>
@@ -34,6 +35,7 @@ export async function resortView(app: HTMLElement, id: string, force = false) {
     r.snotel ? getObs([r.snotel], force).catch(() => null) : Promise.resolve(null),
     r.snotel ? getSeason(r.snotel, force).then(x => x.value).catch(() => null) : Promise.resolve(null),
   ])
+  if (!current()) return
   const body = app.querySelector('#body')!
   if (fc instanceof Error) { body.innerHTML = `<p class="err">Forecast failed: ${esc(fc.message)}</p>`; return }
 

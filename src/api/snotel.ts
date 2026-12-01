@@ -1,5 +1,5 @@
 import type { Snotel } from '../resorts'
-import { cached } from '../lib/cache'
+import { cached, fetchWithTimeout } from '../lib/cache'
 
 export interface Obs {
   triplet: string
@@ -34,7 +34,7 @@ export async function getObs(stations: Snotel[], force = false) {
       stationTriplets: triplets.join(','), elements: 'SNWD,WTEQ', duration: 'HOURLY',
       beginDate: `${d(begin)} 00:00`, endDate: `${d(end)} 00:00`,
     })
-    const res = await fetch(`${API}?${q}`)
+    const res = await fetchWithTimeout(`${API}?${q}`)
     if (!res.ok) throw new Error(`SNOTEL ${res.status}`)
     const json: any[] = await res.json()
     const out: Record<string, Obs> = {}
@@ -103,7 +103,7 @@ export async function getSeason(st: Snotel, force = false) {
       stationTriplets: st.triplet, elements: 'SNWD,WTEQ', duration: 'DAILY', centralTendencyType: 'MEDIAN',
       beginDate: `${year}-10-01`, endDate: new Date(Date.now() + 86400e3).toISOString().slice(0, 10),
     })
-    const res = await fetch(`${API}?${q}`)
+    const res = await fetchWithTimeout(`${API}?${q}`)
     if (!res.ok) throw new Error(`SNOTEL ${res.status}`)
     const [stn] = await res.json()
     const el = (code: string): (Pt & { median?: number })[] =>

@@ -20,3 +20,7 @@ export const RANKS: { id: Rank; label: string; long: string }[] = [
 ]
 export const getRank = (): Rank => (localStorage.getItem('rank') as Rank) ?? 'n5'
 export const setRank = (r: Rank) => localStorage.setItem('rank', r)
+
+// Each render takes a ticket; a slow load whose page has since been replaced checks it and drops its result.
+let renderGen = 0
+export const beginRender = () => { const g = ++renderGen; return () => g === renderGen }
