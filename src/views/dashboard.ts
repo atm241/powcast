@@ -3,25 +3,36 @@ import { getForecast } from '../api/openmeteo'
 import { getObs, type Obs } from '../api/snotel'
 import { dailyTotals, windowTotal, fmtIn, type Day } from '../lib/snow'
 import { getFavs, setFavs, getMethod, getRank, setRank, RANKS, type Rank } from '../lib/store'
-import { columns, esc, type Col } from '../lib/charts'
-import { weekday, ago } from '../lib/format'
+import { esc } from '../lib/charts'
+import { weekday, dateLabel, ago } from '../lib/format'
+
+const STEPS = [0.5, 2.5, 5.5, 9.5, 14.5]  // shade thresholds (inches): 1–2, 3–5, 6–9, 10–14, 15+
+const shade = (v: number | null) => v == null ? 's0' : `s${STEPS.filter(t => v >= t).length}`
+
+interface Row { r: Resort; days: Day[]; o?: Obs; totals: Record<Rank, number | null>; err?: string; at?: number; stale?: boolean }
 
 export async function dashboard(app: HTMLElement, force = false) {
   const favs = getFavs().map(byId).filter((r): r is Resort => !!r)
   const rank = getRank()
   app.innerHTML = `
-    <header class="top"><h1>Powcast</h1>
+    <header class="top"><span></span><h1>Powcast</h1>
       <button class="icon" id="refresh" aria-label="Refresh">↻</button></header>
+    <section id="bet" class="bet skeleton"><p class="muted">Finding the best snow…</p></section>
     <div class="seg small" role="group" aria-label="Rank by">
       ${RANKS.map(k => `<button data-rank="${k.id}" aria-pressed="${k.id === rank}">${k.label}</button>`).join('')}
     </div>
-    <p class="sub" id="status">Loading forecasts…</p>
-    <div id="cards">${favs.map(r => `<a class="card skeleton" href="#/r/${r.id}"><div class="row"><div><h2>${esc(r.name)}</h2><span class="muted">${r.state}</span></div></div></a>`).join('')}</div>
+    <section class="panel flush"><div id="grid" class="grid-wrap"><p class="sub pad">Loading forecasts…</p></div></section>
+    <div class="legend" aria-hidden="true"><span class="sw obs"></span>observed
+      <span class="gap"></span>${['s1', 's2', 's3', 's4', 's5'].map(c => `<span class="sw ${c}"></span>`).join('')} 1 → 15+″ forecast</div>
+    <p class="sub" id="status"></p>
     <a class="btn" href="#/edit">Edit resorts</a>
-    <p class="foot">Grey bars: snow measured at the nearest SNOTEL station. Blue bars: summit forecast, the median of ECMWF, GFS, GEM &amp; HRRR, for 6am-to-6am days.</p>`
+    <p class="foot">Forecasts are for the summit, using the median of ECMWF, GFS, GEM &amp; HRRR for each 6am-to-6am day. Observed snow comes from the nearest SNOTEL station. Tap a resort for details and webcams.</p>`
   app.querySelector('#refresh')!.addEventListener('click', () => dashboard(app, true))
   app.querySelectorAll<HTMLButtonElement>('[data-rank]').forEach(b => b.addEventListener('click', () => { setRank(b.dataset.rank as Rank); dashboard(app) }))
-  if (!favs.length) { app.querySelector('#status')!.textContent = 'No resorts yet: tap Edit resorts.'; return }
+  if (!favs.length) {
+    app.querySelector('#grid')!.innerHTML = '<p class="sub pad">No resorts yet: tap Edit resorts.</p>'
+    app.querySelector('#bet')!.remove(); return
+  }
 
   const method = getMethod()
   const [forecasts, obs] = await Promise.all([
@@ -29,48 +40,70 @@ export async function dashboard(app: HTMLElement, force = false) {
     getObs(favs.flatMap(r => r.snotel ? [r.snotel] : []), force).catch(() => null),
   ])
 
-  const rows = favs.map((r, i) => {
+  const rows: Row[] = favs.map((r, i) => {
     const f = forecasts[i]
     const o = r.snotel ? obs?.value[r.snotel.triplet] : undefined
-    if (f.status === 'rejected') return { score: -1, html: errCard(r, String(f.reason)) }
+    const blank = { n3: null, n5: null, n10: null, p3: o?.new72 ?? null }
+    if (f.status === 'rejected') return { r, days: [], o, totals: blank, err: String(f.reason) }
     const days = dailyTotals(f.value.value.summit, method)
-    const totals = { n3: windowTotal(days, 3).median, n5: windowTotal(days, 5).median, n10: windowTotal(days, 10).median, p3: o?.new72 ?? null }
-    return { score: totals[rank] ?? -0.5, html: card(r, days, totals, rank, o), at: f.value.fetchedAt, stale: f.value.stale }
-  }).sort((a, b) => b.score - a.score)
+    return {
+      r, days, o, at: f.value.fetchedAt, stale: f.value.stale,
+      totals: { n3: windowTotal(days, 3).median, n5: windowTotal(days, 5).median, n10: windowTotal(days, 10).median, p3: o?.new72 ?? null },
+    }
+  }).sort((a, b) => (b.totals[rank] ?? -1) - (a.totals[rank] ?? -1))
 
-  app.querySelector('#cards')!.innerHTML = rows.map(x => x.html).join('')
+  app.querySelector('#bet')!.outerHTML = bestBet(rows)
+  app.querySelector('#grid')!.innerHTML = grid(rows, rank)
+  app.querySelectorAll<HTMLElement>('tr[data-href]').forEach(tr => tr.addEventListener('click', () => { location.hash = tr.dataset.href! }))
+
   const times = rows.map(x => x.at).filter((t): t is number => !!t)
   const stale = rows.some(x => x.stale) || obs?.stale
-  const long = RANKS.find(k => k.id === rank)!.long
   app.querySelector('#status')!.textContent = times.length
-    ? `Updated ${ago(Math.min(...times))}${stale ? ' · offline, showing saved data' : ''} · ranked by ${long}`
+    ? `Updated ${ago(Math.min(...times))}${stale ? ' · offline, showing saved data' : ''}`
     : 'Could not load forecasts.'
 }
 
-function card(r: Resort, days: Day[], totals: Record<Rank, number | null>, rank: Rank, o?: Obs) {
-  const long = RANKS.find(k => k.id === rank)!.long
-  const today = days[0]?.key
-  // Observed: last 3 station days (today so far is the last one), then 7 forecast days.
-  const past: Col[] = (o?.daily ?? []).slice(-3).map(d => ({
-    label: d.date === today ? 'Tdy' : weekday(d.date), value: d.newSnow, obs: true,
-  }))
-  const fc: Col[] = days.slice(0, 7).map((d, i) => ({ label: i === 0 && d.key === today ? 'Now' : weekday(d.key), value: d.median }))
-  const chip = rank === 'p3'
-    ? `<span class="chip">next 5 days ${fmtIn(totals.n5)}″</span>`
-    : !r.snotel ? '' : o
-      ? `<span class="chip" title="${esc(r.snotel.name)} SNOTEL">past 3 days ${o.new72 != null ? '+' + fmtIn(o.new72) : '–'}″ · depth ${o.depthNow ?? '–'}″</span>`
-      : `<span class="chip">SNOTEL unavailable</span>`
-  return `<a class="card" href="#/r/${r.id}">
-    <div class="row">
-      <div><h2>${esc(r.name)}</h2><span class="muted">${r.state} · ${r.summitFt.toLocaleString()}′</span><br>${chip}</div>
-      <div class="hero"><b>${rank === 'p3' && totals.p3 != null ? '+' : ''}${fmtIn(totals[rank])}<small>″</small></b><span class="muted">${long}</span></div>
-    </div>
-    ${columns([...past, ...fc], { height: 78, grid: false, tips: false })}
-  </a>`
+function bestBet(rows: Row[]) {
+  const today = rows.find(x => x.days.length)?.days[0]?.key
+  const when = (key: string) => {
+    if (key === today) return 'today & tonight'
+    const tmrw = new Date(Date.parse(today + 'T12:00:00Z') + 86400e3).toISOString().slice(0, 10)
+    return key === tmrw ? 'tomorrow' : dateLabel(key)
+  }
+  let best: { row: Row; day: Day } | null = null
+  for (const row of rows) for (const day of row.days.slice(0, 3)) {
+    if (day.median != null && (!best || day.median > best.day.median!)) best = { row, day }
+  }
+  const recent = [...rows].filter(x => (x.o?.new72 ?? 0) >= 1).sort((a, b) => b.o!.new72! - a.o!.new72!)[0]
+  const headline = best && best.day.median! >= 2.5
+    ? `<p class="kicker">Best bet · next 3 days</p>
+       <a class="bet-main" href="#/r/${best.row.r.id}"><b>${esc(best.row.r.name)}</b>
+         <span class="big">${fmtIn(best.day.median)}<small>″</small></span><span class="when">${when(best.day.key)}</span></a>`
+    : `<p class="kicker">Next 3 days</p><p class="bet-quiet">No big storms coming for your resorts.</p>`
+  const sub = recent ? `<p class="bet-sub">Most fresh snow: <b>${esc(recent.r.name)}</b>, +${fmtIn(recent.o!.new72)}″ in the past 3 days</p>` : ''
+  return `<section class="bet">${headline}${sub}</section>`
 }
 
-function errCard(r: Resort, err: string) {
-  return `<a class="card" href="#/r/${r.id}"><div class="row"><div><h2>${esc(r.name)}</h2><span class="muted">${r.state}</span></div></div><p class="err">${esc(err)}</p></a>`
+function grid(rows: Row[], rank: Rank) {
+  const ref = rows.find(x => x.days.length)?.days ?? []
+  const days = ref.slice(0, 10)
+  const today = days[0]?.key
+  const label = RANKS.find(k => k.id === rank)!.label
+  const head = `<tr><th class="name">Resort <span class="muted">· ${label}</span></th><th class="past">Past<br>3d</th>${days.map(d => `<th>${d.key === today ? 'Today' : weekday(d.key)}<br><span class="muted">${+d.key.slice(8)}</span></th>`).join('')}</tr>`
+  const body = rows.map(x => {
+    const total = x.totals[rank]
+    const byKey = new Map(x.days.map(d => [d.key, d.median]))
+    const p3 = x.o?.new72 ?? null
+    return `<tr data-href="#/r/${x.r.id}" tabindex="0">
+      <th class="name" scope="row"><span class="nm">${esc(x.r.name)}</span><span class="tot">${rank === 'p3' && total != null ? '+' : ''}${fmtIn(total)}″ <span class="muted">${x.r.state}</span></span></th>
+      <td class="past ${p3 != null && p3 >= 0.5 ? 'obs' : 's0'}">${x.r.snotel ? (p3 != null ? fmtIn(p3) : '–') : ''}</td>
+      ${x.err ? `<td class="err" colspan="${days.length}">Forecast failed</td>` : days.map(d => {
+        const v = byKey.get(d.key) ?? null
+        return `<td class="${shade(v)}">${v != null && v >= 0.5 ? fmtIn(v) : ''}</td>`
+      }).join('')}
+    </tr>`
+  }).join('')
+  return `<table class="compare"><thead>${head}</thead><tbody>${body}</tbody></table>`
 }
 
 export function editView(app: HTMLElement) {

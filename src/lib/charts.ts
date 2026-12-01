@@ -5,6 +5,7 @@ export interface Col {
   label: string; value: number | null; lo?: number | null; hi?: number | null
   tip?: string
   obs?: boolean          // observed (past) column: neutral fill
+  shade?: boolean        // night band behind the column
 }
 interface ColOpts { height?: number; values?: boolean; grid?: boolean; tips?: boolean }
 
@@ -31,6 +32,9 @@ export function columns(cols: Col[], { height = 150, values = true, grid = true,
   if (firstFc > 0) out.push(`<line class="now" x1="${band * firstFc}" x2="${band * firstFc}" y1="2" y2="${H - padB + 4}"/>`)
 
   cols.forEach((c, i) => {
+    if (c.shade) out.push(`<rect class="night" x="${band * i}" y="0" width="${band}" height="${H - padB}"/>`)
+  })
+  cols.forEach((c, i) => {
     const cx = band * i + band / 2, v = c.value ?? 0
     const whisker = grid && c.lo != null && c.hi != null && c.hi - c.lo >= 1
     if (whisker) out.push(`<line class="whisker" x1="${cx}" x2="${cx}" y1="${y(c.lo!)}" y2="${y(c.hi!)}"/>`)
@@ -38,7 +42,7 @@ export function columns(cols: Col[], { height = 150, values = true, grid = true,
     if (values && v >= 0.5) {
       out.push(`<text class="val" x="${cx}" y="${(whisker ? Math.min(y(v), y(c.hi!)) : y(v)) - 4}" text-anchor="middle">${fmt(v)}</text>`)
     }
-    out.push(`<text class="axis${c.obs ? ' past' : ''}" x="${cx}" y="${H - 5}" text-anchor="middle">${esc(c.label)}</text>`)
+    if (c.label) out.push(`<text class="axis${c.obs ? ' past' : ''}" x="${cx}" y="${H - 5}" text-anchor="middle">${esc(c.label)}</text>`)
     // Hit target is the whole column band, bigger than the mark. Charts inside links skip tips.
     if (tips && c.tip) out.push(`<rect class="hit" x="${band * i}" y="0" width="${band}" height="${H}" data-tip="${esc(c.tip)}"/>`)
   })

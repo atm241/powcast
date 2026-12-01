@@ -110,3 +110,57 @@ export function median(xs: number[]): number | null {
 
 export const fmtIn = (v: number | null | undefined) =>
   v == null ? '–' : v < 0.5 ? (v > 0.05 ? '<1' : '0') : `${Math.round(v)}`
+
+export interface Block {
+  start: string              // local ISO of the block's first hour
+  median: number | null      // snow in the block, median across models
+  tempC: number | null       // median of block-mean temps
+  gust: number | null        // max gust across models
+  snowLevelFt: number | null // median freezing level − 1,000 ft
+}
+
+/** Snow timing: `size`-hour blocks over the next `hours`, median across models. */
+export function blocks(f: Forecast, method: Method, hours = 72, size = 3): Block[] {
+  const now = localNow(f.utcOffsetSec)
+  const entries = Object.values(f.models) as Hourly[]
+  if (!entries.length) return []
+  const t0 = entries[0].time.findIndex(t => t > now)
+  if (t0 < 0) return []
+  const out: Block[] = []
+  for (let s = t0; s + size <= t0 + hours && s + size <= entries[0].time.length; s += size) {
+    const snows: number[] = [], temps: number[] = [], gusts: number[] = [], fz: number[] = []
+    for (const h of entries) {
+      let sum = 0, ok = true, tsum = 0, tn = 0
+      for (let i = s; i < s + size; i++) {
+        const v = hourSnow(h, i, method)
+        if (v == null) { ok = false; break }
+        sum += v
+        if (h.tempC[i] != null) { tsum += h.tempC[i]!; tn++ }
+        if (h.gust[i] != null) gusts.push(h.gust[i]!)
+        if (h.freezeFt[i] != null) fz.push(h.freezeFt[i]!)
+      }
+      if (ok) { snows.push(sum); if (tn) temps.push(tsum / tn) }
+    }
+    const fzm = median(fz)
+    // Hour-ending times: the block covers the hour before its first timestamp.
+    out.push({
+      start: entries[0].time[s], median: median(snows), tempC: median(temps),
+      gust: gusts.length ? Math.max(...gusts) : null, snowLevelFt: fzm == null ? null : Math.max(0, fzm - 1000),
+    })
+  }
+  return out
+}
+
+/** Median across models of total snow in the next n hours (models must cover all n). */
+export function nextHours(f: Forecast, method: Method, n: number) {
+  const now = localNow(f.utcOffsetSec)
+  const totals: number[] = []
+  for (const h of Object.values(f.models) as Hourly[]) {
+    const t0 = h.time.findIndex(t => t > now)
+    if (t0 < 0 || t0 + n > h.time.length) continue
+    let sum = 0, ok = true
+    for (let i = t0; i < t0 + n; i++) { const v = hourSnow(h, i, method); if (v == null) { ok = false; break } sum += v }
+    if (ok) totals.push(sum)
+  }
+  return median(totals)
+}

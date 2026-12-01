@@ -5,8 +5,8 @@ export interface Obs {
   triplet: string
   depthNow: number | null      // in
   new24: number | null         // in, from depth rise
-  new48: number | null
-  new72: number | null
+  new48: number | null         // sum of the last 2 station days' new snow (matches the daily bars)
+  new72: number | null         // sum of the last 3 station days
   swe24: number | null         // in of water gained
   swe72: number | null
   lastReading: string | null   // station-local time
@@ -26,7 +26,7 @@ const API = 'https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data'
 /** Fetch observations for many stations in one request. */
 export async function getObs(stations: Snotel[], force = false) {
   const triplets = [...new Set(stations.map(s => s.triplet))].sort()
-  return cached<Record<string, Obs>>(`c:sn:${triplets.join(',')}`, force ? 0 : 30 * 60e3, async () => {
+  return cached<Record<string, Obs>>(`c:sn2:${triplets.join(',')}`, force ? 0 : 30 * 60e3, async () => {
     if (!triplets.length) return {}
     const end = new Date(Date.now() + 86400e3), begin = new Date(Date.now() - 8 * 86400e3)
     const d = (x: Date) => x.toISOString().slice(0, 10)
@@ -87,7 +87,7 @@ function summarize(triplet: string, depthRaw: Pt[], sweRaw: Pt[]): Obs {
   return {
     triplet,
     depthNow: last ? Math.round(last.v) : null,
-    new24: gain(depth, 24), new48: gain(depth, 48), new72: gain(depth, 72),
+    new24: gain(depth, 24), new48: sumDays(daily, 2), new72: sumDays(daily, 3),
     swe24: gain(swe, 24), swe72: gain(swe, 72),
     lastReading: last?.date ?? null,
     daily,
@@ -121,4 +121,9 @@ export async function getSeason(st: Snotel, force = false) {
       pct: pctBase != null && sweMedian ? Math.round((pctBase / sweMedian) * 100) : null,
     }
   })
+}
+
+function sumDays(daily: Obs['daily'], n: number) {
+  const vals = daily.slice(-n).map(d => d.newSnow).filter((v): v is number => v != null)
+  return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) * 10) / 10 : null
 }
